@@ -176,7 +176,81 @@ go run ./cmd/lazyscale --demo
 ./bin/lazyscale pve plan-host --pve-host root@192.168.1.76
 ```
 
-## Multi-Profile Configuration Example (`~/.config/lazyscale/config.yaml`)
+## Permissions & Control Plane Setup Guide
+
+### Why Panel `[4] Permissions` Says `Tailscale Cloud: not configured`
+
+The local `tailscaled` daemon (`LocalAPI`) can only inspect and control **the machine it runs on** (peers, ping, local subnet routes, exit node, `serve`). By design, Tailscale does **not** allow a node to read or edit your tailnet's **Access Control Policy (ACLs / Grants)**, list tailnet users, or approve routes through LocalAPI.
+
+To view or edit **Panel `[4] Permissions`** (`g`, `d`, `a`, `K`, `b`), LazyScale connects to your **Control Plane API** (**Tailscale Cloud API v2** or **Headscale REST API v1**).
+
+> **Tip (Proxmox Host vs. Tailscale Gateway LXC):**
+> - Running `lazyscale` directly on a **Proxmox VE host** (even without `tailscaled` installed on the hypervisor) lets you list local LXCs/VMs, correlate them with Tailscale devices/routers, and manage **Permissions** once Control Plane credentials are configured.
+> - Running `lazyscale --pve-host root@<pve-ip>` from your **Tailscale Gateway / Admin LXC** additionally unlocks local `tailscaled` features: live `ping` (`p`), `netcheck` (`n`), `tailscale serve :8006` (`s`), active inbound sessions, and advertising `/32` or `/24` subnet routes (`m`).
+
+---
+
+### Step 1: Create Control Plane Credentials
+
+Choose **one** of the options below:
+
+#### Option A — Tailscale Cloud OAuth2 Client *(Recommended — never expires)*
+
+1. Open the **[Tailscale Admin Console](https://login.tailscale.com/admin)** → **Settings** → **Trust credentials** → **Credential** → **OAuth**.
+2. Select these minimal scopes:
+   - **Policy File:** `Read` + `Write` (`policy_file:read`, `policy_file:write`) — required to view and edit permissions (`g`, `d`, `b`)
+   - **Devices → Core:** `Read` (`devices:core:read`) — lists tailnet devices and correlates them with Proxmox guests
+   - **Devices → Routes:** `Read` + `Write` (`devices:routes`) — approves advertised subnet routes (`a`, `m`)
+   - **Users:** `Read` (`users:read`) — populates user logins in the Grant Builder (`g`)
+   - *(Optional)* **Auth Keys:** `Write` (`auth_keys`) — only needed if you want to mint pre-auth keys with `K`. **Note:** Tailscale requires binding at least one tag defined in `tagOwners` inside your policy file before enabling `auth_keys`; skip it if you only need permissions.
+3. Click **Generate client** and copy the **Client ID** and **Client Secret** (`tskey-client-...`).
+
+#### Option B — Tailscale Personal API Key *(Fastest to test — expires up to 90 days)*
+
+1. Open the **[Tailscale Admin Console](https://login.tailscale.com/admin)** → **Settings** → **Keys** → **API access tokens** → **Generate access token**.
+2. Copy the token (`tskey-api-...`). No scope or tag configuration is required.
+
+#### Option C — Headscale (Self-hosted)
+
+1. On your Headscale server, generate an API key:
+   ```bash
+   headscale apikeys create --expiration 90d
+   ```
+2. Note your Headscale base URL (e.g. `https://headscale.example.com`) and the generated key.
+
+---
+
+### Step 2: Configure LazyScale
+
+Pick whichever method you prefer (environment variables override `config.yaml`):
+
+#### Method 1 — Interactive Setup Wizard *(saves `~/.config/lazyscale/config.yaml` with `0600` permissions)*
+
+```bash
+./bin/lazyscale setup
+```
+
+#### Method 2 — Environment Variables *(no credentials saved to disk)*
+
+```bash
+# Tailscale Cloud (OAuth2 — recommended)
+export LAZYSCALE_TS_CLIENT_ID="k123456CNTRL"
+export LAZYSCALE_TS_CLIENT_SECRET="tskey-client-..."
+export LAZYSCALE_TS_TAILNET="-"   # "-" uses your default tailnet
+
+# OR Tailscale Cloud (Personal API Key — quick test)
+export LAZYSCALE_TS_API_KEY="tskey-api-..."
+
+# OR Headscale
+export LAZYSCALE_HEADSCALE_URL="https://headscale.internal"
+export LAZYSCALE_HEADSCALE_KEY="..."
+
+# Verify connectivity before opening the TUI
+./bin/lazyscale status
+./bin/lazyscale
+```
+
+#### Method 3 — Multi-Profile Config File (`~/.config/lazyscale/config.yaml`, `chmod 600`)
 
 ```yaml
 theme: auto # auto | dark | light
@@ -188,7 +262,8 @@ profiles:
     control_plane:
       provider: tailscale
       tailnet: "-"
-      # Prefer env vars LAZYSCALE_TS_CLIENT_ID / LAZYSCALE_TS_CLIENT_SECRET
+      # Either put client_id/client_secret (or api_key) here with 0600 perms,
+      # or leave them blank and export LAZYSCALE_TS_CLIENT_ID / LAZYSCALE_TS_CLIENT_SECRET.
     proxmox:
       mode: remote
       ssh_host: root@192.168.1.76
@@ -204,16 +279,27 @@ profiles:
       mode: local
 ```
 
-## Minimal Credentials & Permissions
-
-- **Tailscale Cloud OAuth2 Scopes (recommended over short-lived API keys):**
-  - `devices:core:read`, `devices:routes`, `policy_file:read`, `policy_file:write`, `auth_keys`, `users:read`
-  - Env vars: `LAZYSCALE_TS_CLIENT_ID`, `LAZYSCALE_TS_CLIENT_SECRET`, `LAZYSCALE_TS_TAILNET`
-- **Headscale REST API:**
-  - Env vars: `LAZYSCALE_HEADSCALE_URL`, `LAZYSCALE_HEADSCALE_KEY`
 - **Proxmox VE API Token (optional alongside SSH):**
   - Minimal role for read-only inventory: `PVEAuditor` on `/`
   - Env vars: `LAZYSCALE_PVE_URL`, `LAZYSCALE_PVE_TOKEN="user@pam!lazyscale=<secret>"`, `LAZYSCALE_PVE_HOST`
+
+---
+
+### Step 3: How to Assign & Isolate Permissions in the TUI
+
+Once connected, the header bar shows `cp:Tailscale Cloud` (or `cp:Headscale`) and Panel **`[4] Permissions`** lists your current policy rules.
+
+1. **(Optional, for Subnet Router guests):** If a Proxmox CT/VM does **not** run Tailscale itself and is reached through your Gateway LXC, press **`m`** on your Gateway LXC to advertise either the container's single IP (`/32`, e.g. `192.168.1.104/32`) or your full bridge CIDR (e.g. `192.168.1.0/24`), and approve it with **`a`** (or check Auto-approve in `m`).
+2. **Open the Grant Builder:** Select a guest in **`[3] Proxmox`** (to pre-select it) or focus **`[4] Permissions`**, then press **`g`**.
+   - **Step 1 — User / Group:** Pick a known user/group with `↑`/`↓` (e.g. `alice@example.com`, `group:devs`) or type any valid principal (`user@domain`, `group:name`, `autogroup:member`) and press **`Enter`**.
+   - **Step 2 — Targets (1, Many, or All):** Toggle one or more VMs/LXCs with **`Space`** (uses their Tailscale tag, Tailscale IP, or LAN `/32`), or press **`a`** for all guests/subnet, then press **`Enter`**.
+   - **Step 3 — Ports & Zero-Trust Isolation:** Pick a port preset (`*`, `tcp:22`, `tcp:80,tcp:443`, `tcp:8006`, etc.) or type custom comma-separated ports.
+     - **Important (`[z]` Isolate):** New tailnets ship with an open allow-all rule (`* → *`). If LazyScale detects `* → *`, **`[z]` Isolate** is enabled by default so that pushing your grant automatically narrows `* → *` to `autogroup:admin → *` — ensuring the granted user truly sees **only** the selected VM(s)/LXC(s) while admins keep full access.
+3. **Review Diff, Validate & Push:** Press **`Enter`** to run remote `/acl/validate` and open the unified HuJSON diff preview (all original comments are preserved via `hujson`). Press **`y`** to save a `0600` local backup in `~/.local/state/lazyscale/backups/` and push with `ETag` optimistic locking.
+4. **Revoke or Rollback anytime:**
+   - Focus **`[4] Permissions`**, highlight a rule, and press **`d`** to preview a removal diff and revoke it.
+   - Press **`b`** to preview and restore your most recent local policy backup.
+   - Press **`→`** until the **`HuJSON`** tab to inspect the raw policy file with comments intact.
 
 ## Essential Keybindings
 

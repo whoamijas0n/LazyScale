@@ -68,6 +68,28 @@ type ControlPlaneDevice struct {
 	LastSeen          time.Time
 }
 
+// ToPeer converts a control-plane device record into a Peer representation for
+// correlation and display when a local tailscaled daemon is not available.
+func (d ControlPlaneDevice) ToPeer() Peer {
+	hostname := d.Hostname
+	if hostname == "" {
+		hostname = d.Name
+	}
+	online := d.Authorized && (d.LastSeen.IsZero() || time.Since(d.LastSeen) < 15*time.Minute)
+	return Peer{
+		ID:            d.ID,
+		HostName:      hostname,
+		DNSName:       d.Name,
+		OS:            d.OS,
+		TailscaleIPs:  append([]string(nil), d.Addresses...),
+		UserLogin:     d.User,
+		Tags:          append([]string(nil), d.Tags...),
+		Online:        online,
+		LastSeen:      d.LastSeen,
+		PrimaryRoutes: append([]string(nil), d.EnabledRoutes...),
+	}
+}
+
 // ControlPlaneUser represents a user account in the tailnet.
 type ControlPlaneUser struct {
 	ID          string

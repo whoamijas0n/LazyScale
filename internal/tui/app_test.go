@@ -9,6 +9,7 @@ import (
 	"github.com/whoamijas0n/lazyscale/internal/config"
 	"github.com/whoamijas0n/lazyscale/internal/correlator"
 	"github.com/whoamijas0n/lazyscale/internal/demo"
+	"github.com/whoamijas0n/lazyscale/internal/domain"
 	"github.com/whoamijas0n/lazyscale/internal/tui/messages"
 )
 
@@ -172,5 +173,45 @@ func TestArrowKeysSwitchAllDetailTabsAndRouteManager(t *testing.T) {
 	m = u.(Model)
 	if !strings.Contains(m.View().Content, "tailscale set --advertise-routes=") {
 		t.Fatalf("expected confirmation modal with tailscale set --advertise-routes command")
+	}
+}
+
+func TestUnconfiguredAndErrorPermissionsGuidance(t *testing.T) {
+	cfg := config.DefaultConfig()
+	m := New(Dependencies{Config: cfg})
+	u, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 42})
+	m = u.(Model)
+
+	// 1. Control Plane not configured -> pressing [g] jumps to [4] with inline setup guide
+	u, _ = m.Update(messages.SnapshotMsg{Snapshot: &domain.Snapshot{
+		ControlPlaneName:       "Tailscale Cloud",
+		ControlPlaneConfigured: false,
+		ControlPlaneConnected:  false,
+	}})
+	m = u.(Model)
+
+	u, _ = m.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	m = u.(Model)
+	view := m.View().Content
+	for _, want := range []string{"lazyscale setup", "policy_file", "LAZYSCALE_TS_API_KEY"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected unconfigured permissions guide to mention %q, got:\n%s", want, view)
+		}
+	}
+
+	// 2. Control Plane configured but auth/scope error -> must show error, NOT "not configured"
+	u, _ = m.Update(messages.SnapshotMsg{Snapshot: &domain.Snapshot{
+		ControlPlaneName:       "Tailscale Cloud",
+		ControlPlaneConfigured: true,
+		ControlPlaneConnected:  false,
+		ControlPlaneError:      "policy: HTTP 403 missing scope policy_file:read",
+	}})
+	m = u.(Model)
+	view = m.View().Content
+	if strings.Contains(view, "Tailscale Cloud: not configured") {
+		t.Fatalf("configured control plane with error should not say 'not configured'")
+	}
+	if !strings.Contains(view, "403") || !strings.Contains(view, "auth/API error") {
+		t.Fatalf("expected auth/API error details in view, got:\n%s", view)
 	}
 }

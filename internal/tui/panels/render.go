@@ -161,14 +161,28 @@ func RenderPermissionsPanel(th theme.Theme, snap *domain.Snapshot, cursor int, f
 		if snap != nil && snap.ControlPlaneName != "" {
 			cpName = snap.ControlPlaneName
 		}
-		lines = append(lines, th.TextMuted.Render("  "+cpName+": not configured"))
-		lines = append(lines, th.TextMuted.Render("  Set LAZYSCALE_TS_CLIENT_ID/SECRET"))
-		lines = append(lines, th.TextMuted.Render("  or LAZYSCALE_HEADSCALE_URL/KEY"))
+		if snap != nil && snap.ControlPlaneConfigured {
+			lines = append(lines, th.Error.Render("  "+th.Sym.Cross+" "+cpName+": auth/API error"))
+			if snap.ControlPlaneError != "" {
+				lines = append(lines, th.TextMuted.Render("  "+truncate(snap.ControlPlaneError, max(10, innerW-2))))
+			}
+			lines = append(lines, th.Info.Render("  Press [4] to inspect error"))
+		} else {
+			lines = append(lines, th.Warning.Render("  "+th.Sym.Warn+" "+cpName+": not configured"))
+			lines = append(lines, th.TextMuted.Render("  Run: lazyscale setup"))
+			lines = append(lines, th.TextMuted.Render("  Or press [4] for setup guide"))
+		}
 		return th.PanelStyle(focused, width-2, height-2).Render(fitLines(lines, innerW, max(1, height-2)))
 	}
 
 	if snap.Policy == nil || len(snap.Policy.Rules) == 0 {
-		lines = append(lines, th.TextMuted.Render("  No policy rules parsed"))
+		if snap.Policy == nil && snap.ControlPlaneError != "" {
+			lines = append(lines, th.Error.Render("  "+th.Sym.Cross+" Policy read failed"))
+			lines = append(lines, th.TextMuted.Render("  Check policy_file:read scope"))
+			lines = append(lines, th.Info.Render("  Press [4] for details"))
+		} else {
+			lines = append(lines, th.TextMuted.Render("  No policy rules parsed"))
+		}
 		return th.PanelStyle(focused, width-2, height-2).Render(fitLines(lines, innerW, max(1, height-2)))
 	}
 
@@ -296,7 +310,11 @@ func renderSummaryTab(
 			}
 			out = append(out, "")
 			out = append(out, th.Accent.Render("Effective User Access (from Policy):"))
-			if len(guest.EffectiveUsers) == 0 {
+			if !snap.ControlPlaneConnected {
+				out = append(out, th.TextMuted.Render("  Control Plane not connected — press [4] Permissions for setup guide"))
+			} else if snap.Policy == nil {
+				out = append(out, th.Warning.Render("  "+th.Sym.Warn+" Policy could not be read — press [4] to check API scopes"))
+			} else if len(guest.EffectiveUsers) == 0 {
 				out = append(out, th.TextMuted.Render("  No matching rules parsed (press [g] to grant access)"))
 			} else {
 				for _, u := range guest.EffectiveUsers {
@@ -309,7 +327,53 @@ func renderSummaryTab(
 
 	case 3: // Permissions rule selected
 		out = append(out, th.TextEmphasis.Render("Control Plane & Permissions"))
-		out = append(out, kv(th, "Provider", snap.ControlPlaneName))
+		cpName := snap.ControlPlaneName
+		if cpName == "" {
+			cpName = "Tailscale Cloud / Headscale"
+		}
+		out = append(out, kv(th, "Provider", cpName))
+
+		if !snap.ControlPlaneConnected || snap.Policy == nil {
+			if snap.ControlPlaneConfigured && snap.ControlPlaneError != "" {
+				out = append(out, kv(th, "Status", th.Error.Render(th.Sym.Cross+" Connection / scope error")))
+				out = append(out, "")
+				out = append(out, th.Error.Render("Error details:"))
+				out = append(out, "  "+th.Error.Render(truncate(snap.ControlPlaneError, max(20, innerW-4))))
+				out = append(out, "")
+				out = append(out, th.Accent.Render("Troubleshooting:"))
+				out = append(out, "  • Verify OAuth scopes: policy_file:read, policy_file:write, devices:core:read, devices:routes, users:read")
+				out = append(out, "  • If using an API Key, ensure it has not expired (max 90 days)")
+				out = append(out, "  • Re-run `lazyscale setup` or update ~/.config/lazyscale/config.yaml")
+			} else {
+				out = append(out, kv(th, "Status", th.Warning.Render(th.Sym.Warn+" Not configured")))
+				out = append(out, "")
+				out = append(out, th.TextMuted.Render("Why? Local tailscaled only controls this machine. Tailnet ACLs/Grants"))
+				out = append(out, th.TextMuted.Render("and route approvals live in Tailscale Cloud API v2 or Headscale API."))
+				out = append(out, "")
+				out = append(out, th.Accent.Render("1) Recommended — Run interactive wizard (saves 0600 config.yaml):"))
+				out = append(out, "  "+th.Info.Render("lazyscale setup"))
+				out = append(out, "")
+				out = append(out, th.Accent.Render("2) Tailscale Cloud OAuth2 (never expires — Admin Console):"))
+				out = append(out, "  Settings → Trust credentials → OAuth → Create OAuth client")
+				out = append(out, "  Minimal scopes: policy_file (R/W), devices:core (R), devices:routes (R/W), users (R)")
+				out = append(out, th.TextMuted.Render("  (Skip auth_keys unless you need [K] and already define tagOwners in ACLs)"))
+				out = append(out, "  "+th.Info.Render(`export LAZYSCALE_TS_CLIENT_ID="..."`))
+				out = append(out, "  "+th.Info.Render(`export LAZYSCALE_TS_CLIENT_SECRET="tskey-client-..."`))
+				out = append(out, "")
+				out = append(out, th.Accent.Render("3) Quick Test (Tailscale API Key) or Headscale:"))
+				out = append(out, "  Tailscale Admin → Settings → Keys → API access tokens:")
+				out = append(out, "  "+th.Info.Render(`export LAZYSCALE_TS_API_KEY="tskey-api-..."`))
+				out = append(out, "  Headscale:")
+				out = append(out, "  "+th.Info.Render(`export LAZYSCALE_HEADSCALE_URL="https://..." LAZYSCALE_HEADSCALE_KEY="..."`))
+			}
+			out = append(out, "")
+			out = append(out, th.Accent.Render("Once connected — How to assign permissions:"))
+			out = append(out, "  [g] Grant access: pick User/Group → 1/Many/All CTs/VMs → Ports + [z] Isolate")
+			out = append(out, "  [d] Revoke selected rule   [a] Approve subnet routes   [b] Rollback backup")
+			out = append(out, "  [→] Switch to the HuJSON tab to inspect raw comments-preserved policy")
+			return out
+		}
+
 		if snap.Policy != nil {
 			out = append(out, kv(th, "Policy Format", string(snap.Policy.Format)))
 			if snap.Policy.HasOpenAllowAll {
@@ -579,7 +643,12 @@ func renderHuJSONTab(th theme.Theme, snap *domain.Snapshot, innerW int) []string
 	out = append(out, th.TextEmphasis.Render("Tailnet Policy File (HuJSON — Comments Preserved)"))
 	out = append(out, "")
 	if snap == nil || snap.Policy == nil || strings.TrimSpace(snap.Policy.RawHuJSON) == "" {
-		out = append(out, th.TextMuted.Render("No policy loaded. Configure Tailscale Cloud OAuth2 or Headscale API."))
+		if snap != nil && snap.ControlPlaneConfigured && snap.ControlPlaneError != "" {
+			out = append(out, th.Error.Render(th.Sym.Cross+" Failed to load policy: "+truncate(snap.ControlPlaneError, max(20, innerW-26))))
+			out = append(out, th.TextMuted.Render("Verify policy_file:read scope and credentials (press [4] → Summary for details)."))
+		} else {
+			out = append(out, th.TextMuted.Render("No policy loaded yet. Run `lazyscale setup` or press [4] → Summary for setup steps."))
+		}
 		return out
 	}
 	for i, line := range strings.Split(snap.Policy.RawHuJSON, "\n") {

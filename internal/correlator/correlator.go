@@ -115,17 +115,22 @@ func (s *Service) Collect(ctx context.Context) (*domain.Snapshot, error) {
 	// 3. Control Plane (Tailscale Cloud / Headscale)
 	if s.controlPlane != nil {
 		snap.ControlPlaneName = s.controlPlane.Name()
+		snap.ControlPlaneConfigured = s.controlPlane.Configured()
 		if s.controlPlane.Configured() {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				var cpOK bool
+				var cpErrs []string
+				var policyErr error
+
 				if devices, err := s.controlPlane.ListDevices(ctx); err == nil {
 					cpOK = true
 					mu.Lock()
 					snap.CPDevices = devices
 					mu.Unlock()
 				} else {
+					cpErrs = append(cpErrs, fmt.Sprintf("devices: %v", err))
 					addWarn(fmt.Sprintf("Control plane devices: %v", err))
 				}
 
@@ -134,6 +139,8 @@ func (s *Service) Collect(ctx context.Context) (*domain.Snapshot, error) {
 					mu.Lock()
 					snap.CPUsers = users
 					mu.Unlock()
+				} else {
+					addWarn(fmt.Sprintf("Control plane users: %v", err))
 				}
 
 				if pol, err := s.controlPlane.GetPolicy(ctx); err == nil && pol != nil {
@@ -147,11 +154,18 @@ func (s *Service) Collect(ctx context.Context) (*domain.Snapshot, error) {
 					snap.Policy = parsed
 					mu.Unlock()
 				} else if err != nil {
+					policyErr = err
+					cpErrs = append(cpErrs, fmt.Sprintf("policy: %v", err))
 					addWarn(fmt.Sprintf("Control plane policy: %v", err))
 				}
 
 				mu.Lock()
 				snap.ControlPlaneConnected = cpOK
+				if !cpOK && len(cpErrs) > 0 {
+					snap.ControlPlaneError = strings.Join(cpErrs, "; ")
+				} else if policyErr != nil {
+					snap.ControlPlaneError = fmt.Sprintf("policy: %v", policyErr)
+				}
 				mu.Unlock()
 			}()
 		}
@@ -165,7 +179,7 @@ func (s *Service) Collect(ctx context.Context) (*domain.Snapshot, error) {
 	// Correlate Proxmox guests <-> Tailscale peers <-> Subnet Routers <-> Policy rules
 	if len(rawGuests) > 0 {
 		sort.Slice(rawGuests, func(i, j int) bool { return rawGuests[i].VMID < rawGuests[j].VMID })
-		snap.Guests = correlateGuests(rawGuests, snap.Local, snap.Sessions, snap.Policy)
+		snap.Guests = correlateGuests(rawGuests, snap.Local, snap.CPDevices, snap.Sessions, snap.Policy)
 	}
 
 	if snap.Local != nil {
@@ -202,6 +216,7 @@ func detectTopology(snap *domain.Snapshot, exec domain.HostExecutor) domain.Topo
 func correlateGuests(
 	guests []domain.ProxmoxGuest,
 	local *domain.HostStatus,
+	cpDevices []domain.ControlPlaneDevice,
 	sessions []domain.ActiveSession,
 	pol *domain.PolicyDocument,
 ) []domain.CorrelatedGuest {
@@ -209,6 +224,10 @@ func correlateGuests(
 	if local != nil {
 		allPeers = append(allPeers, local.Self)
 		allPeers = append(allPeers, local.Peers...)
+	} else if len(cpDevices) > 0 {
+		for _, d := range cpDevices {
+			allPeers = append(allPeers, d.ToPeer())
+		}
 	}
 
 	type routerRoute struct {

@@ -317,6 +317,13 @@ func runStatus(_ *cobra.Command, _ []string) error {
 		}
 		fmt.Printf("Control Plane: %s | Devices: %d | Users: %d | Policy Rules: %d\n",
 			snap.ControlPlaneName, len(snap.CPDevices), len(snap.CPUsers), rules)
+		if snap.Policy == nil && snap.ControlPlaneError != "" {
+			fmt.Printf("Control Plane Policy Warning: %s\n", snap.ControlPlaneError)
+		}
+	} else if snap.ControlPlaneConfigured {
+		fmt.Printf("Control Plane: %s (ERROR: %s)\n", snap.ControlPlaneName, snap.ControlPlaneError)
+	} else if snap.ControlPlaneName != "" {
+		fmt.Printf("Control Plane: %s (not configured — run 'lazyscale setup' to manage permissions)\n", snap.ControlPlaneName)
 	}
 	for _, w := range snap.Warnings {
 		fmt.Printf("Warning: %s\n", w)

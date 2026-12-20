@@ -55,23 +55,64 @@ func RunConfigWizard(cfg config.Config) (config.Config, error) {
 
 	switch cpChoice {
 	case "tailscale":
-		formTS := huh.NewForm(
+		authMethod := "oauth"
+		if cfg.ControlPlane.APIKey != "" && cfg.ControlPlane.ClientID == "" {
+			authMethod = "apikey"
+		}
+		formTSMethod := huh.NewForm(
 			huh.NewGroup(
+				huh.NewSelect[string]().
+					Title("Tailscale Cloud Authentication Method").
+					Description("OAuth2 never expires (Settings → Trust credentials → OAuth). API Key is fastest to test (Settings → Keys → API access tokens, up to 90d).").
+					Options(
+						huh.NewOption("OAuth2 Client (recommended — never expires)", "oauth"),
+						huh.NewOption("Personal API Key (tskey-api-... — fastest to test)", "apikey"),
+					).
+					Value(&authMethod),
 				huh.NewInput().
 					Title("Tailscale Tailnet (leave '-' for default)").
 					Placeholder("-").
 					Value(&cfg.ControlPlane.Tailnet),
-				huh.NewInput().
-					Title("OAuth Client ID (recommended; or leave empty to use env vars)").
-					Value(&cfg.ControlPlane.ClientID),
-				huh.NewInput().
-					Title("OAuth Client Secret").
-					EchoMode(huh.EchoModePassword).
-					Value(&cfg.ControlPlane.ClientSecret),
 			),
 		)
-		if err := formTS.Run(); err != nil {
+		if err := formTSMethod.Run(); err != nil {
 			return cfg, fmt.Errorf("tailscale config cancelled: %w", err)
+		}
+
+		if authMethod == "apikey" {
+			cfg.ControlPlane.ClientID = ""
+			cfg.ControlPlane.ClientSecret = ""
+			formKey := huh.NewForm(
+				huh.NewGroup(
+					huh.NewInput().
+						Title("Tailscale API Access Token").
+						Description("Create in Admin Console → Settings → Keys → API access tokens (starts with tskey-api-)").
+						Placeholder("tskey-api-...").
+						EchoMode(huh.EchoModePassword).
+						Value(&cfg.ControlPlane.APIKey),
+				),
+			)
+			if err := formKey.Run(); err != nil {
+				return cfg, fmt.Errorf("tailscale api key cancelled: %w", err)
+			}
+		} else {
+			cfg.ControlPlane.APIKey = ""
+			formTS := huh.NewForm(
+				huh.NewGroup(
+					huh.NewInput().
+						Title("OAuth Client ID").
+						Description("Admin Console → Settings → Trust credentials → OAuth. Minimal scopes: policy_file (R/W), devices:core (R), devices:routes (R/W), users (R).").
+						Value(&cfg.ControlPlane.ClientID),
+					huh.NewInput().
+						Title("OAuth Client Secret").
+						Placeholder("tskey-client-...").
+						EchoMode(huh.EchoModePassword).
+						Value(&cfg.ControlPlane.ClientSecret),
+				),
+			)
+			if err := formTS.Run(); err != nil {
+				return cfg, fmt.Errorf("tailscale config cancelled: %w", err)
+			}
 		}
 	case "headscale":
 		formHS := huh.NewForm(

@@ -50,9 +50,11 @@ type Snapshot struct {
 	ProxmoxNodes          []ProxmoxNode
 	Guests                []CorrelatedGuest
 	HostAudit             *HostNetworkAudit
-	ControlPlaneName      string
-	ControlPlaneConnected bool
-	Policy                *PolicyDocument
+	ControlPlaneName       string
+	ControlPlaneConfigured bool
+	ControlPlaneConnected  bool
+	ControlPlaneError      string
+	Policy                 *PolicyDocument
 	CPDevices             []ControlPlaneDevice
 	CPUsers               []ControlPlaneUser
 	Warnings              []string

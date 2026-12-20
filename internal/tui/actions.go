@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 
@@ -649,15 +650,33 @@ func (m *Model) clampCursors() {
 }
 
 func (m Model) filteredPeers() []domain.Peer {
-	if m.snap == nil || m.snap.Local == nil {
+	if m.snap == nil {
+		return nil
+	}
+	var source []domain.Peer
+	if m.snap.Local != nil {
+		source = m.snap.Local.Peers
+	} else if len(m.snap.CPDevices) > 0 {
+		source = make([]domain.Peer, 0, len(m.snap.CPDevices))
+		for _, d := range m.snap.CPDevices {
+			source = append(source, d.ToPeer())
+		}
+		sort.Slice(source, func(i, j int) bool {
+			if source[i].Online != source[j].Online {
+				return source[i].Online
+			}
+			return strings.ToLower(source[i].HostName) < strings.ToLower(source[j].HostName)
+		})
+	}
+	if len(source) == 0 {
 		return nil
 	}
 	if m.filterQuery == "" {
-		return m.snap.Local.Peers
+		return source
 	}
 	q := strings.ToLower(m.filterQuery)
 	var out []domain.Peer
-	for _, p := range m.snap.Local.Peers {
+	for _, p := range source {
 		hay := strings.ToLower(p.HostName + " " + p.DNSName + " " + p.PrimaryIP() + " " + p.UserLogin + " " + strings.Join(p.Tags, " "))
 		if fuzzyContains(hay, q) {
 			out = append(out, p)
@@ -928,8 +947,20 @@ func (m Model) promptToggleAcceptRoutes() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) openGrantBuilder() (tea.Model, tea.Cmd) {
-	if m.deps.ControlPlane == nil || !m.deps.ControlPlane.Configured() || m.snap == nil || m.snap.Policy == nil {
-		m.setStatus("Configure Tailscale Cloud OAuth2 or Headscale API to edit permissions", true)
+	if m.deps.ControlPlane == nil || !m.deps.ControlPlane.Configured() {
+		m.focusPanel(keymap.PanelPermissions)
+		m.detailTab = 0
+		m.setStatus("Control Plane not configured — see setup guide in [4] Permissions (or run 'lazyscale setup')", true)
+		return m, nil
+	}
+	if m.snap == nil || m.snap.Policy == nil {
+		m.focusPanel(keymap.PanelPermissions)
+		m.detailTab = 0
+		if m.snap != nil && m.snap.ControlPlaneError != "" {
+			m.setStatus("Cannot load policy: "+m.snap.ControlPlaneError, true)
+		} else {
+			m.setStatus("Policy not loaded yet — check [4] Permissions for details or press [R] to refresh", true)
+		}
 		return m, nil
 	}
 	principals := []string{}
@@ -973,6 +1004,17 @@ func (m Model) openGrantBuilder() (tea.Model, tea.Cmd) {
 	}
 	if len(targets) == 0 && m.snap.Local != nil {
 		for _, p := range m.snap.Local.Peers {
+			addr := p.PrimaryIP()
+			if len(p.Tags) > 0 {
+				addr = p.Tags[0]
+			}
+			if addr != "" {
+				targets = append(targets, modals.TargetOption{Label: p.HostName, Target: addr})
+			}
+		}
+	} else if len(targets) == 0 && len(m.snap.CPDevices) > 0 {
+		for _, d := range m.snap.CPDevices {
+			p := d.ToPeer()
 			addr := p.PrimaryIP()
 			if len(p.Tags) > 0 {
 				addr = p.Tags[0]
