@@ -1,0 +1,43 @@
+# Compiled binaries and build artifacts
+/lazyscale
+/lazyscale-*
+/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.prof
+coverage.txt
+
+# Local secrets, credentials, and runtime configs
+.env
+.env.*
+config.yaml
+config.local.yaml
+*.key
+*.pem
+*.secret
+*.token
+
+# Local policy / Proxmox backups
+backups/
+*.bak
+*.hujson.bak
+
+# Private local notes and homelab overrides
+AGENTS.local.md
+prompt
+AGENTS.md
+
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/

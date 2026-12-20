@@ -1,0 +1,52 @@
+version: 2
+
+project_name: lazyscale
+
+before:
+  hooks:
+    - go mod tidy
+    - go test -race ./...
+
+builds:
+  - id: lazyscale
+    main: ./cmd/lazyscale
+    binary: lazyscale
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+
+nfpms:
+  - id: packages
+    package_name: lazyscale
+    homepage: https://github.com/whoamijas0n/lazyscale
+    maintainer: whoamijas0n
+    description: TUI for managing Tailscale across Linux and Proxmox VE (Cloud & Headscale)
+    license: MIT
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/local/bin
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
